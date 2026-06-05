@@ -179,6 +179,10 @@ export async function getRecentMessages(
   );
 }
 
+export async function logout(page: Page): Promise<void> {
+  await page.evaluate(() => (window as any).WPP.conn.logout());
+}
+
 export async function findContact(
   page: Page,
   query: string

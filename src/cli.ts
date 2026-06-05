@@ -6,6 +6,7 @@ import {
   listChats,
   findContact,
   getRecentMessages,
+  logout,
 } from "./whatsapp.js";
 
 const HELP_TEXT = `
@@ -14,6 +15,7 @@ Commands:
   /chats                      List recent chats
   /history <contact> [count]  View conversation history (default: 20)
   /stats                      Show message statistics
+  /logout                     Logout from WhatsApp and exit
   /help                       Show this help
   /quit                       Exit program
 `.trim();
@@ -70,6 +72,9 @@ async function handleCommand(
       break;
     case "/stats":
       handleStats(db);
+      break;
+    case "/logout":
+      await handleLogout(page);
       break;
     case "/help":
       console.log(HELP_TEXT);
@@ -172,6 +177,13 @@ async function handleHistory(
     const sender = msg.direction === "outgoing" ? "You" : (msg.sender_name || msg.sender_id);
     console.log(`  [${time}] ${sender}: ${msg.content}`);
   }
+}
+
+async function handleLogout(page: Page): Promise<void> {
+  console.log("Logging out from WhatsApp...");
+  await logout(page);
+  console.log("Logged out. Session cleared. Exiting.");
+  process.exit(0);
 }
 
 function handleStats(db: Database): void {
