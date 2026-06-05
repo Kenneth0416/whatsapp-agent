@@ -64,15 +64,20 @@ describe("Database", () => {
     }
     const messages = db.getMessagesByChat("123@c.us", 3);
     assert.strictEqual(messages.length, 3);
+    // Should return the LATEST 3 (timestamps 2, 3, 4), ordered ascending
+    assert.strictEqual(messages[0].timestamp, 2);
+    assert.strictEqual(messages[1].timestamp, 3);
+    assert.strictEqual(messages[2].timestamp, 4);
   });
 
   it("returns stats grouped by contact", () => {
-    db.insertMessage(makeMessage({ sender_name: "Alice", wa_msg_id: "a1" }));
-    db.insertMessage(makeMessage({ sender_name: "Alice", wa_msg_id: "a2" }));
-    db.insertMessage(makeMessage({ sender_name: "Bob", wa_msg_id: "b1" }));
+    db.insertMessage(makeMessage({ sender_id: "alice@c.us", sender_name: "Alice", wa_msg_id: "a1" }));
+    db.insertMessage(makeMessage({ sender_id: "alice@c.us", sender_name: "Alice", wa_msg_id: "a2" }));
+    db.insertMessage(makeMessage({ sender_id: "bob@c.us", sender_name: "Bob", wa_msg_id: "b1" }));
     const stats = db.getStats();
     assert.strictEqual(stats.total, 3);
     const alice = stats.by_contact.find((c) => c.sender_name === "Alice");
+    assert.strictEqual(alice?.sender_id, "alice@c.us");
     assert.strictEqual(alice?.count, 2);
   });
 

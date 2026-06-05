@@ -6,6 +6,12 @@ import type { Message, MessageStats } from "./types.js";
 export class Database {
   private db: BetterSqlite3.Database;
 
+  private stmtInsert!: BetterSqlite3.Statement;
+  private stmtGetByChat!: BetterSqlite3.Statement;
+  private stmtGetStats!: BetterSqlite3.Statement;
+  private stmtGetTotal!: BetterSqlite3.Statement;
+  private stmtHasMessage!: BetterSqlite3.Statement;
+
   constructor(dbPath: string) {
     const dir = path.dirname(dbPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -13,6 +19,35 @@ export class Database {
     this.db = new BetterSqlite3(dbPath);
     this.db.pragma("journal_mode = WAL");
     this.init();
+
+    this.stmtInsert = this.db.prepare(`
+      INSERT OR IGNORE INTO messages
+        (chat_id, sender_id, sender_name, content, direction, is_group, timestamp, wa_msg_id)
+      VALUES
+        (@chat_id, @sender_id, @sender_name, @content, @direction, @is_group, @timestamp, @wa_msg_id)
+    `);
+
+    this.stmtGetByChat = this.db.prepare(`
+      SELECT * FROM (
+        SELECT * FROM messages
+        WHERE chat_id = ?
+        ORDER BY timestamp DESC
+        LIMIT ?
+      ) ORDER BY timestamp ASC
+    `);
+
+    this.stmtGetTotal = this.db.prepare(
+      "SELECT COUNT(*) as count FROM messages"
+    );
+
+    this.stmtGetStats = this.db.prepare(
+      `SELECT sender_id, sender_name, COUNT(*) as count FROM messages
+       GROUP BY sender_id ORDER BY count DESC`
+    );
+
+    this.stmtHasMessage = this.db.prepare(
+      "SELECT 1 FROM messages WHERE wa_msg_id = ?"
+    );
   }
 
   private init(): void {
@@ -36,13 +71,7 @@ export class Database {
   }
 
   insertMessage(msg: Message): void {
-    const stmt = this.db.prepare(`
-      INSERT OR IGNORE INTO messages
-        (chat_id, sender_id, sender_name, content, direction, is_group, timestamp, wa_msg_id)
-      VALUES
-        (@chat_id, @sender_id, @sender_name, @content, @direction, @is_group, @timestamp, @wa_msg_id)
-    `);
-    stmt.run({
+    this.stmtInsert.run({
       chat_id: msg.chat_id,
       sender_id: msg.sender_id,
       sender_name: msg.sender_name,
@@ -55,13 +84,7 @@ export class Database {
   }
 
   getMessagesByChat(chatId: string, limit: number): Message[] {
-    const stmt = this.db.prepare(`
-      SELECT * FROM messages
-      WHERE chat_id = ?
-      ORDER BY timestamp ASC
-      LIMIT ?
-    `);
-    const rows = stmt.all(chatId, limit) as any[];
+    const rows = this.stmtGetByChat.all(chatId, limit) as any[];
     return rows.map((r) => ({
       id: r.id,
       chat_id: r.chat_id,
@@ -76,24 +99,19 @@ export class Database {
   }
 
   getStats(): MessageStats {
-    const total = (
-      this.db.prepare("SELECT COUNT(*) as count FROM messages").get() as any
-    ).count;
+    const total = (this.stmtGetTotal.get() as any).count;
 
-    const byContact = this.db
-      .prepare(
-        `SELECT sender_name, COUNT(*) as count FROM messages
-         GROUP BY sender_name ORDER BY count DESC`
-      )
-      .all() as Array<{ sender_name: string; count: number }>;
+    const byContact = this.stmtGetStats.all() as Array<{
+      sender_id: string;
+      sender_name: string;
+      count: number;
+    }>;
 
     return { total, by_contact: byContact };
   }
 
   hasMessage(waMsgId: string): boolean {
-    const row = this.db
-      .prepare("SELECT 1 FROM messages WHERE wa_msg_id = ?")
-      .get(waMsgId);
+    const row = this.stmtHasMessage.get(waMsgId);
     return row !== undefined;
   }
 

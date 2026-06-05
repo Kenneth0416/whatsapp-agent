@@ -25,6 +25,7 @@ export interface ContactMatch {
 export interface MessageStats {
   total: number;
   by_contact: Array<{
+    sender_id: string;
     sender_name: string;
     count: number;
   }>;
