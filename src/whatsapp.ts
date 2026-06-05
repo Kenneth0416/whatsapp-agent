@@ -4,6 +4,17 @@ import type { Message, ChatInfo, ContactMatch } from "./types.js";
 
 const require = createRequire(import.meta.url);
 
+const MESSAGE_TYPE_MAP: Record<string, string> = {
+  image: "[Image]",
+  video: "[Video]",
+  audio: "[Audio]",
+  ptt: "[Voice]",
+  document: "[Document]",
+  sticker: "[Sticker]",
+  location: "[Location]",
+  vcard: "[Contact]",
+};
+
 export async function injectWaJs(page: Page): Promise<void> {
   const waJsPath = require.resolve("@wppconnect/wa-js");
   await page.addScriptTag({ path: waJsPath });
@@ -45,7 +56,7 @@ export async function startMessageListener(
     onMessage(msg);
   });
 
-  await page.evaluate(() => {
+  await page.evaluate((typeMap) => {
     const WPP = (window as any).WPP;
     WPP.on("chat.new_message", (msg: any) => {
       if (msg.type === "protocol" || msg.isStatusV3) return;
@@ -55,24 +66,12 @@ export async function startMessageListener(
       if (msg.type === "chat") {
         content = msg.body || "";
       } else {
-        const typeMap: Record<string, string> = {
-          image: "[Image]",
-          video: "[Video]",
-          audio: "[Audio]",
-          ptt: "[Voice]",
-          document: "[Document]",
-          sticker: "[Sticker]",
-          location: "[Location]",
-          vcard: "[Contact]",
-        };
         content = typeMap[msg.type] || `[${msg.type}]`;
       }
 
-      if (!content) return;
-
       (window as any).__onWaMessage({
         chat_id: msg.from?.toString() || msg.chatId?.toString() || "",
-        sender_id: msg.sender?.toString() || msg.from?.toString() || "",
+        sender_id: msg.sender?._serialized || msg.sender?.id?.toString() || msg.from?.toString() || "",
         sender_name: msg.notifyName || msg.senderName || null,
         content,
         direction: isFromMe ? "outgoing" : "incoming",
@@ -81,7 +80,7 @@ export async function startMessageListener(
         wa_msg_id: msg.id?.id || msg.id?._serialized || "",
       });
     });
-  });
+  }, MESSAGE_TYPE_MAP);
 }
 
 export async function sendMessage(
@@ -132,7 +131,7 @@ export async function getRecentMessages(
   count: number
 ): Promise<Message[]> {
   return page.evaluate(
-    async ({ chatId, count }) => {
+    async ({ chatId, count, typeMap }) => {
       const WPP = (window as any).WPP;
       const msgs = await WPP.chat.getMessages(chatId, { count });
       return msgs
@@ -143,31 +142,21 @@ export async function getRecentMessages(
           if (m.type === "chat") {
             content = m.body || "";
           } else {
-            const typeMap: Record<string, string> = {
-              image: "[Image]",
-              video: "[Video]",
-              audio: "[Audio]",
-              ptt: "[Voice]",
-              document: "[Document]",
-              sticker: "[Sticker]",
-              location: "[Location]",
-              vcard: "[Contact]",
-            };
             content = typeMap[m.type] || `[${m.type}]`;
           }
           return {
             chat_id: chatId,
-            sender_id: m.sender?.toString() || m.from?.toString() || "",
+            sender_id: m.sender?._serialized || m.sender?.id?.toString() || m.from?.toString() || "",
             sender_name: m.notifyName || m.senderName || null,
             content: content || "",
             direction: isFromMe ? "outgoing" : "incoming",
             is_group: m.isGroupMsg || false,
-            timestamp: (m.t || 0) * 1000,
+            timestamp: (m.t || Math.floor(Date.now() / 1000)) * 1000,
             wa_msg_id: m.id?.id || m.id?._serialized || "",
           };
         });
     },
-    { chatId, count }
+    { chatId, count, typeMap: MESSAGE_TYPE_MAP }
   );
 }
 
