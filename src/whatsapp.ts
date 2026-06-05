@@ -16,11 +16,30 @@ const MESSAGE_TYPE_MAP: Record<string, string> = {
 };
 
 export async function injectWaJs(page: Page): Promise<void> {
+  // Wait for WhatsApp Web app to load before injecting
+  await page.waitForFunction(
+    () => {
+      // WhatsApp Web's app shell is ready when the #app element has children
+      const app = document.querySelector("#app");
+      return app && app.children.length > 0;
+    },
+    null,
+    { timeout: 60_000 }
+  );
+
   const waJsPath = require.resolve("@wppconnect/wa-js");
   await page.addScriptTag({ path: waJsPath });
-  await page.waitForFunction(() => (window as any).WPP?.isReady, null, {
-    timeout: 60_000,
-  });
+
+  // Wait for WPP to initialize with WhatsApp's internal modules
+  await page.waitForFunction(
+    () => {
+      const wpp = (window as any).WPP;
+      if (!wpp) return false;
+      return wpp.isReady || wpp.loader?.isReady;
+    },
+    null,
+    { timeout: 60_000 }
+  );
 }
 
 export async function waitForAuth(page: Page): Promise<boolean> {

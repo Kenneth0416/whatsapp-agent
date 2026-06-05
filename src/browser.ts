@@ -13,6 +13,7 @@ export async function launchBrowser(): Promise<BrowserInstance> {
   const context = await chromium.launchPersistentContext(SESSION_DIR, {
     headless: false,
     channel: "chrome",
+    bypassCSP: true,
     args: ["--disable-blink-features=AutomationControlled"],
     viewport: { width: 1280, height: 800 },
   });
