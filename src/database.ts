@@ -11,6 +11,7 @@ export class Database {
   private stmtGetStats!: BetterSqlite3.Statement;
   private stmtGetTotal!: BetterSqlite3.Statement;
   private stmtHasMessage!: BetterSqlite3.Statement;
+  private stmtGetRecent!: BetterSqlite3.Statement;
 
   constructor(dbPath: string) {
     const dir = path.dirname(dbPath);
@@ -48,6 +49,14 @@ export class Database {
     this.stmtHasMessage = this.db.prepare(
       "SELECT 1 FROM messages WHERE wa_msg_id = ?"
     );
+
+    this.stmtGetRecent = this.db.prepare(`
+      SELECT * FROM (
+        SELECT * FROM messages
+        ORDER BY timestamp DESC
+        LIMIT ?
+      ) ORDER BY timestamp ASC
+    `);
   }
 
   private init(): void {
@@ -85,6 +94,21 @@ export class Database {
 
   getMessagesByChat(chatId: string, limit: number): Message[] {
     const rows = this.stmtGetByChat.all(chatId, limit) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      chat_id: r.chat_id,
+      sender_id: r.sender_id,
+      sender_name: r.sender_name,
+      content: r.content,
+      direction: r.direction,
+      is_group: r.is_group === 1,
+      timestamp: r.timestamp,
+      wa_msg_id: r.wa_msg_id,
+    }));
+  }
+
+  getRecentMessages(limit: number): Message[] {
+    const rows = this.stmtGetRecent.all(limit) as any[];
     return rows.map((r) => ({
       id: r.id,
       chat_id: r.chat_id,

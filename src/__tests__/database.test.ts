@@ -87,4 +87,14 @@ describe("Database", () => {
     db.insertMessage(msg);
     assert.strictEqual(db.hasMessage("check_me"), true);
   });
+
+  it("returns recent messages across all chats", () => {
+    db.insertMessage(makeMessage({ chat_id: "aaa@c.us", content: "old", timestamp: 100, wa_msg_id: "r1" }));
+    db.insertMessage(makeMessage({ chat_id: "bbb@c.us", content: "mid", timestamp: 200, wa_msg_id: "r2" }));
+    db.insertMessage(makeMessage({ chat_id: "aaa@c.us", content: "new", timestamp: 300, wa_msg_id: "r3" }));
+    const messages = db.getRecentMessages(2);
+    assert.strictEqual(messages.length, 2);
+    assert.strictEqual(messages[0].content, "mid");
+    assert.strictEqual(messages[1].content, "new");
+  });
 });
