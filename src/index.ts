@@ -1,11 +1,11 @@
 import type { Page } from "playwright";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { launchBrowser, onPageCrash } from "./browser.js";
 import { injectWaJs, waitForAuth, startMessageListener, listChats, getRecentMessages } from "./whatsapp.js";
 import { Database } from "./database.js";
-import { startCli } from "./cli.js";
+import { createMcpServer } from "./mcp.js";
 
 async function syncRecentMessages(page: Page, db: Database): Promise<void> {
-  console.log("Syncing recent messages...");
   const chats = await listChats(page);
   let synced = 0;
 
@@ -19,27 +19,30 @@ async function syncRecentMessages(page: Page, db: Database): Promise<void> {
     }
   }
 
-  console.log(`Synced ${synced} new messages from recent chats.`);
+  if (synced > 0) {
+    process.stderr.write(`Synced ${synced} messages\n`);
+  }
 }
 
 async function main(): Promise<void> {
-  console.log("Starting WhatsApp Bot...\n");
+  // All status output goes to stderr (stdout is reserved for MCP protocol)
+  process.stderr.write("Starting WhatsApp MCP Server...\n");
 
   // 1. Launch browser
-  console.log("Launching browser...");
   const { page } = await launchBrowser();
 
   // 2. Inject wa-js
-  console.log("Injecting wa-js...");
   await injectWaJs(page);
 
-  // 3. Wait for authentication
-  const authed = await waitForAuth(page);
-  if (!authed) {
-    console.error("Authentication failed. Exiting.");
+  // 3. Check authentication
+  const isAuth = await page.evaluate(() =>
+    (window as any).WPP.conn.isAuthenticated()
+  );
+  if (!isAuth) {
+    process.stderr.write("ERROR: Not authenticated. Run 'npm run login' first.\n");
     process.exit(1);
   }
-  console.log("Authenticated successfully.\n");
+  process.stderr.write("Authenticated.\n");
 
   // 4. Initialize database
   const db = new Database("data/messages.db");
@@ -47,29 +50,27 @@ async function main(): Promise<void> {
   // 5. Sync recent messages
   await syncRecentMessages(page, db);
 
-  // 6. Start message listener
+  // 6. Start background message listener
   await startMessageListener(page, (msg) => {
     db.insertMessage(msg);
-    if (msg.direction === "incoming") {
-      const sender = msg.sender_name || msg.sender_id;
-      console.log(`\n[New Message] ${sender}: ${msg.content}`);
-      process.stdout.write("whatsapp> ");
-    }
   });
-  console.log("Message listener active.\n");
 
   // 7. Handle page crash
   onPageCrash(page, () => {
-    console.error("\nBrowser page crashed or closed. Please restart the bot.");
+    process.stderr.write("Browser crashed. Exiting.\n");
     db.close();
     process.exit(1);
   });
 
-  // 8. Start CLI
-  startCli(page, db);
+  // 8. Start MCP server on stdio
+  const server = createMcpServer(page, db);
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+
+  process.stderr.write("MCP Server ready.\n");
 }
 
 main().catch((err) => {
-  console.error("Fatal error:", err);
+  process.stderr.write(`Fatal: ${err.message}\n`);
   process.exit(1);
 });
