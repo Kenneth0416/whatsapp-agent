@@ -144,7 +144,7 @@ async function createWindow() {
     mainWindow.webContents.send("whatsapp:status", { status: "ready" });
 
     // Handle crash
-    waView.webContents.on("crashed", () => {
+    waView.webContents.on("render-process-gone", () => {
       mainWindow.webContents.send("whatsapp:status", { status: "crashed" });
     });
 
