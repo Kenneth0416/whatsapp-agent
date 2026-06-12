@@ -9,6 +9,7 @@ import {
   getRecentMessages,
   logout,
 } from "./whatsapp.js";
+import { fetchHistory } from "./history-fetch.js";
 
 export function createMcpServer(page: Page, db: Database): McpServer {
   const server = new McpServer({
@@ -83,26 +84,19 @@ export function createMcpServer(page: Page, db: Database): McpServer {
       }
 
       const target = matches[0];
-      let messages = db.getMessagesByChat(target.id, limit);
-
-      if (messages.length === 0) {
-        messages = await getRecentMessages(page, target.id, limit);
-        for (const msg of messages) {
-          db.insertMessage(msg);
-        }
-      }
+      const messages = await fetchHistory(
+        (chatId, n) => getRecentMessages(page, chatId, n),
+        db,
+        target.id,
+        limit,
+      );
 
       return {
         content: [{
           type: "text" as const,
           text: JSON.stringify({
             contact: target.name,
-            messages: messages.map((m) => ({
-              sender_name: m.sender_name,
-              content: m.content,
-              direction: m.direction,
-              timestamp: m.timestamp,
-            })),
+            messages,
           }),
         }],
       };

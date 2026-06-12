@@ -4,7 +4,9 @@ import type { BrowserWindow } from "electron";
 import type { WhatsAppBridge } from "./whatsapp-bridge.js";
 import { Database } from "./database.js";
 import { createWhatsAppTools } from "./tools.js";
-import type { AgentEventPayload } from "../shared/types.js";
+import type { ImageContent, Message as LlmMessage, Model } from "@earendil-works/pi-ai";
+import type { AgentEventPayload, ToolPermission, Attachment, SendConfirmRequest, SendConfirmResponse, StoredChatMessage } from "../shared/types.js";
+import { readFileSync } from "fs";
 
 const SYSTEM_PROMPT = `You are a WhatsApp assistant. You help the user manage their WhatsApp conversations.
 
@@ -17,31 +19,114 @@ You have tools to:
 
 When the user asks you to do something WhatsApp-related, use the appropriate tool.
 When you receive new messages, summarize them for the user.
-Be concise and helpful. Respond in the same language the user uses.`;
+Be concise and helpful. Respond in the same language the user uses.
+
+IMPORTANT - Active chat context:
+When the user's message begins with [当前聊天: ...], it indicates which chat the user is currently viewing in WhatsApp. If the user gives a vague instruction without specifying a contact (e.g. "summarize the conversation", "help me reply", "translate the last message", "what did they say"), use the contact/group from [当前聊天] as the target. Do NOT ask for clarification when the active chat context makes the intent clear. If the user explicitly names a different contact, use that instead.`;
 
 export class AgentRuntime {
   private agent: Agent;
   private win: BrowserWindow;
+  private bridge: WhatsAppBridge;
   private db: Database;
+  private allTools: ReturnType<typeof createWhatsAppTools>;
+  private pendingAttachments: Attachment[] = [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private readonly model: Model<any>;
+  /** Session whose transcript currently backs the agent's LLM context. */
+  private activeSessionId: string | null = null;
   readonly modelName: string;
 
-  constructor(win: BrowserWindow, bridge: WhatsAppBridge, db: Database) {
+  constructor(win: BrowserWindow, bridge: WhatsAppBridge, db: Database, confirmSend: (req: SendConfirmRequest) => Promise<SendConfirmResponse>) {
     this.win = win;
+    this.bridge = bridge;
     this.db = db;
 
     const model = getModel("xiaomi", "mimo-v2.5");
+    this.model = model;
     this.modelName = model.name;
-    const tools = createWhatsAppTools(bridge, db);
+    this.allTools = createWhatsAppTools(bridge, db, () => this.pendingAttachments, confirmSend);
+
+    const disabledTools = db.getDisabledTools();
+    const enabledTools = this.allTools.filter((t) => !disabledTools.includes(t.name));
+
+    // Rehydrate the agent's context from the last-used session so that, after
+    // an app restart, the conversation the UI restores is also the one the LLM
+    // remembers. This mirrors the renderer's getLastSessionId() choice (same
+    // query), so the two stay in sync without an extra round-trip.
+    const lastId = db.getLastSessionId();
+    this.activeSessionId = lastId ?? null;
+    const initialMessages = lastId ? this.toAgentMessages(db.getSessionMessages(lastId)) : [];
 
     this.agent = new Agent({
       initialState: {
         systemPrompt: SYSTEM_PROMPT,
         model,
-        tools,
+        tools: enabledTools,
+        messages: initialMessages,
       },
     });
 
     this.subscribeToEvents();
+  }
+
+  /**
+   * Point the agent's LLM context at a different session (or clear it for a
+   * fresh chat). Called whenever the renderer loads / switches / creates a
+   * session, so switching the visible transcript also switches what the model
+   * remembers — without this, a single shared Agent would leak one session's
+   * context into the next.
+   */
+  setActiveSession(sessionId: string | null): void {
+    this.agent.reset();
+    this.activeSessionId = sessionId;
+    if (sessionId) {
+      this.agent.state.messages = this.toAgentMessages(this.db.getSessionMessages(sessionId));
+    }
+  }
+
+  /**
+   * Map persisted chat rows into LLM messages. UI-only tool bubbles
+   * (kind === "tool") and empty rows are dropped — they are rendering
+   * artifacts, not real tool-call/tool-result pairs, and replaying them as
+   * text would only pollute the model context.
+   */
+  private toAgentMessages(stored: StoredChatMessage[]): LlmMessage[] {
+    const out: LlmMessage[] = [];
+    for (const m of stored) {
+      if (m.kind === "tool") continue;
+      if (!m.content.trim()) continue;
+      if (m.role === "user") {
+        out.push({ role: "user", content: m.content, timestamp: m.timestamp });
+      } else {
+        out.push({
+          role: "assistant",
+          content: [{ type: "text", text: m.content }],
+          api: this.model.api,
+          provider: this.model.provider,
+          model: this.model.name,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          stopReason: "stop",
+          timestamp: m.timestamp,
+        });
+      }
+    }
+    return out;
+  }
+
+  getToolPermissions(): ToolPermission[] {
+    const disabled = this.db.getDisabledTools();
+    return this.allTools.map((t) => ({
+      name: t.name,
+      label: t.label,
+      description: t.description,
+      enabled: !disabled.includes(t.name),
+    }));
+  }
+
+  setToolPermissions(disabledNames: string[]): void {
+    this.db.setDisabledTools(disabledNames);
+    this.agent.state.tools = this.allTools.filter((t) => !disabledNames.includes(t.name));
   }
 
   private send(channel: string, payload: unknown) {
@@ -142,9 +227,24 @@ export class AgentRuntime {
     });
   }
 
-  async prompt(text: string): Promise<void> {
+  async prompt(text: string, attachments?: Attachment[]): Promise<void> {
     try {
-      await this.agent.prompt(text);
+      this.pendingAttachments = attachments ?? [];
+
+      const activeChat = await this.bridge.getActiveChat();
+      let enrichedText = text;
+      if (activeChat) {
+        const label = activeChat.isGroup ? "群组" : "联系人";
+        enrichedText = `[当前聊天: ${label} "${activeChat.name}" (${activeChat.chatId})]\n${text}`;
+      }
+
+      const images: ImageContent[] = [];
+      for (const att of this.pendingAttachments) {
+        if (!att.mimeType.startsWith("image/") || !att.filePath) continue;
+        const buf = readFileSync(att.filePath);
+        images.push({ type: "image", data: buf.toString("base64"), mimeType: att.mimeType });
+      }
+      await this.agent.prompt(enrichedText, images.length ? images : undefined);
     } catch (err) {
       this.send("agent:error", { message: (err as Error).message });
     }

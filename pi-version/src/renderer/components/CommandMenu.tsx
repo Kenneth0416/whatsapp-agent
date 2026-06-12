@@ -1,3 +1,4 @@
+import { useEffect, useRef, useCallback } from "react";
 import type { SlashCommand } from "../commands";
 
 interface CommandMenuProps {
@@ -7,6 +8,17 @@ interface CommandMenuProps {
 }
 
 export function CommandMenu({ commands, selectedIndex, onSelect }: CommandMenuProps) {
+  const itemRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  const setItemRef = useCallback((index: number, el: HTMLDivElement | null) => {
+    if (el) itemRefs.current.set(index, el);
+    else itemRefs.current.delete(index);
+  }, []);
+
+  useEffect(() => {
+    itemRefs.current.get(selectedIndex)?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
+
   if (commands.length === 0) return null;
 
   return (
@@ -14,6 +26,7 @@ export function CommandMenu({ commands, selectedIndex, onSelect }: CommandMenuPr
       {commands.map((cmd, i) => (
         <div
           key={cmd.name}
+          ref={(el) => setItemRef(i, el)}
           className={`command-menu-item${i === selectedIndex ? " selected" : ""}`}
           onMouseDown={(e) => {
             e.preventDefault();

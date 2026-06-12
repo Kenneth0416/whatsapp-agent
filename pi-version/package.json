@@ -7,16 +7,56 @@
   "scripts": {
     "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:main\"",
     "dev:renderer": "vite",
-    "dev:main": "tsc && electron .",
-    "build": "tsc && vite build",
-    "start": "tsc && vite build && electron .",
-    "package": "npm run build && electron-builder"
+    "build:main": "tsc && tsc -p tsconfig.preload.json",
+    "dev:main": "npm run build:main && electron .",
+    "build": "npm run build:main && vite build",
+    "start": "npm run build && electron .",
+    "package": "npm run build && electron-builder",
+    "package:mac": "npm run build && electron-builder --mac",
+    "package:win": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.isbim.whatsapp-pi-agent",
+    "productName": "WhatsApp Agent",
+    "files": [
+      "dist/**/*",
+      ".env",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**/*"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null
+    },
+    "dmg": {
+      "title": "WhatsApp Agent"
+    }
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^0.78.1",
     "@earendil-works/pi-ai": "^0.78.1",
     "@wppconnect/wa-js": "^4.3.0",
     "better-sqlite3": "^11.0.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "typebox": "^1.1.38"
   },
   "devDependencies": {

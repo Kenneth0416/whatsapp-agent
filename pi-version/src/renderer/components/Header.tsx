@@ -3,6 +3,9 @@ import type { WhatsAppStatus } from "../../shared/types";
 interface HeaderProps {
   modelName: string | null;
   waStatus: WhatsAppStatus;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
+  onCollapseChat?: () => void;
 }
 
 const STATUS_LABELS: Record<WhatsAppStatus, string> = {
@@ -21,10 +24,13 @@ const STATUS_COLORS: Record<WhatsAppStatus, string> = {
   crashed: "#ef4444",
 };
 
-export function Header({ modelName, waStatus }: HeaderProps) {
+export function Header({ modelName, waStatus, sidebarCollapsed, onToggleSidebar, onCollapseChat }: HeaderProps) {
   return (
     <div className="header">
       <div className="header-left">
+        {sidebarCollapsed && (
+          <button className="header-menu-btn" onClick={onToggleSidebar}>☰</button>
+        )}
         <div className="header-avatar">W</div>
         <div>
           <div className="header-title">WhatsApp Agent</div>
@@ -37,6 +43,13 @@ export function Header({ modelName, waStatus }: HeaderProps) {
             {STATUS_LABELS[waStatus]}
           </div>
         </div>
+      </div>
+      <div className="header-right">
+        {onCollapseChat && (
+          <button className="header-collapse-btn" onClick={onCollapseChat} title="折叠 AI 面板">
+            −
+          </button>
+        )}
       </div>
     </div>
   );
